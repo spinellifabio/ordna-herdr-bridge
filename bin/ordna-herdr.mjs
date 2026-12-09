@@ -149,6 +149,13 @@ function cmdGc() {
 
 const dirtyMsg =(p) => `${p.path} has uncommitted changes and this task runs in the repo itself (${p.inplace ? "tag 'inplace'" : "project isolation=none"}), so it cannot start. Commit/stash the changes, or ${p.inplace ? "remove the 'inplace' tag" : "set the project isolation to worktree"} to use a separate worktree.`;
 
+// Task branch name: <branchPrefix><id>-<slugified title>, e.g. feature/T-001-add-login-form.
+function branchName(p, t) {
+  const slug = String(t.title ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+  return `${p.branchPrefix ?? "ordna/"}${t.id}${slug && `-${slug}`}`;
+}
+
 // Opens the workspace/pane for a run. Returns { workspace, pane, path, branch }.
 function openWorkspace(p, t, { reopenPath } = {}) {
   const label = `${t.id} ${p.name}`;
@@ -156,7 +163,7 @@ function openWorkspace(p, t, { reopenPath } = {}) {
   const env = profileEnv(p.profile);
   const w = wslOf(p.path);
   if (w) { // WSL repo: Herdr would use git.exe (rejected). Create the worktree with WSL git, Herdr only opens the workspace.
-    let path = reopenPath, branch = `${p.branchPrefix ?? "ordna/"}${t.id}`;
+    let path = reopenPath, branch = branchName(p, t);
     if (!path && p.isolation !== "worktree") { // in-place: work in the repo itself, same clean-tree rule as below
       if (git(p.path, "status", "--porcelain").stdout.trim())
         fail(dirtyMsg(p));
@@ -179,7 +186,7 @@ function openWorkspace(p, t, { reopenPath } = {}) {
     return { workspace: r.workspace.workspace_id, pane: sh.pane.pane_id, path: reopenPath, branch: r.worktree?.branch };
   }
   if (p.isolation === "worktree" && !reopenPath) {
-    const r = herdr("worktree", "create", "--cwd", p.path, "--branch", `${p.branchPrefix ?? "ordna/"}${t.id}`, "--base", p.baseRef ?? "HEAD", "--label", label, "--no-focus", ...trust);
+    const r = herdr("worktree", "create", "--cwd", p.path, "--branch", branchName(p, t), "--base", p.baseRef ?? "HEAD", "--label", label, "--no-focus", ...trust);
     if (!env.length) return { workspace: r.workspace.workspace_id, pane: r.root_pane.pane_id, path: r.worktree.path, branch: r.worktree.branch };
     // worktree create has no --env: open the agent in a new pane that has it, then drop the env-less root pane.
     let sh;
