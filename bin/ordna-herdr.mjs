@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bridge Ordna -> Herdr -> Claude Code. No external dependencies.
 import { spawnSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, unlinkSync, openSync, closeSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomUUID, randomBytes } from "node:crypto";
 import { join, dirname, resolve } from "node:path";
@@ -201,12 +201,13 @@ function openWorkspace(p, t, { reopenPath } = {}) {
   return { workspace: r.workspace.workspace_id, pane: r.root_pane.pane_id, path: p.path, branch: git(p.path, "rev-parse", "--abbrev-ref", "HEAD").stdout.trim() };
 }
 
-// A freshly created pane may not have its shell ready yet: retry for ~15s.
+// A freshly created pane may not have its shell ready yet (slow PowerShell profile on a cold start): retry for ~60s.
 async function startAgent(name, p, pane, claudeArgs) {
   for (let i = 0; ; i++) {
-    try { return herdr("agent", "start", name, "--kind", p.agent, "--pane", pane, "--", ...claudeArgs, ...p.agentArgs); }
+    // Herdr's default readiness timeout (30s) is too short for Claude with hooks/profile: ~40s observed. Max allowed is 300000.
+    try { return herdr("agent", "start", name, "--kind", p.agent, "--pane", pane, "--timeout", "120000", "--", ...claudeArgs, ...p.agentArgs); }
     catch (e) {
-      if (i >= 7 || !/not an available shell/.test(e.message)) throw e;
+      if (i >= 29 || !/not an available shell/.test(e.message)) throw e;
       await new Promise((ok) => setTimeout(ok, 2000));
     }
   }
@@ -251,18 +252,20 @@ async function deliverPrompt(id, p, name, path) {
     // Right after startup Claude's TUI may drop the paste or lose the Enter: verify the agent really starts working.
     const text = buildPrompt(await loadTask(id), p, path);
     const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-    const started = () => ["working", "done"].includes(agentOf(name)?.agent_status);
+    // Event-driven: success as soon as Herdr sees the agent working, or blocked on a dialog (the prompt was picked up). null = timeout.
+    // Generous timeout: Claude stays idle until its UserPromptSubmit hooks finish (30s+ observed), and a slow start (Opus, plan mode) must not look like a failure.
+    // Not 'agent prompt --wait': its 5s stall gate reports agent_prompt_stalled in that window although the prompt was delivered.
+    const started = () => herdrTry("agent", "wait", name, "--until", "working", "--until", "blocked", "--until", "done", "--timeout", "60000") !== null;
+    // 'visible' only: reading scrollback ('recent-unwrapped') is refused by Herdr while the agent is working. A failed read counts as not on screen.
+    const onScreen = () => new RegExp(`Pasted text|${PROMPT_MARKER}`).test(JSON.stringify(herdrTry("agent", "read", name, "--source", "visible") ?? ""));
+    await sleep(1000); // small guard: right after startup the TUI may still drop a paste
+    const live = agentOf(name); // a dialog already open would swallow the paste, and 'blocked' below would then look like success
+    if (live?.agent_status === "blocked") fail(`agent '${name}' is still waiting for input in pane ${live.pane_id}: approve the dialog, then retry`);
     let ok = false;
     for (let i = 0; i < 3 && !ok; i++) {
-      await sleep(3000);
-      herdr("agent", "prompt", name, text);
-      await sleep(4000);
+      if (i === 0 || !onScreen()) herdr("agent", "prompt", name, text); // paste again only if the earlier paste was really dropped: a second paste gets queued as a duplicate
       ok = started();
-      if (!ok && JSON.stringify(herdr("agent", "read", name, "--source", "recent-unwrapped", "--lines", "60")).match(new RegExp(`Pasted text|${PROMPT_MARKER}`))) {
-        herdr("agent", "send-keys", name, "enter"); // text is there but was not submitted
-        await sleep(3000);
-        ok = started();
-      }
+      if (!ok && onScreen()) { herdr("agent", "send-keys", name, "enter"); ok = started(); } // text is there but was not submitted
     }
     if (!ok) fail("prompt not picked up by the agent after 3 attempts");
     await patch(id, { status: "in-progress", meta: { prompt_sent: true, result: null, commit: headOf(path) }, log: "prompt sent" });
@@ -403,9 +406,15 @@ async function cmdBoard() {
     req.on("end", () => {
       try {
         const id = JSON.parse(body)?.task?.id ?? fail("missing task");
-        res.writeHead(202).end("accepted");
-        cmdStart(id).catch((e) => appendFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "board-errors.log"), `${new Date().toISOString()} ${id}: ${e.message}
-`)); // TUI owns the screen: failures that never reach the task (unknown project, already running) go to a log
+        // Own process per start: herdr calls are spawnSync (up to minutes), they must not freeze this listener or serialize parallel starts.
+        // TUI owns the screen: failures that never reach the task (unknown project, already running) go to a log.
+        const log = openSync(join(dirname(fileURLToPath(import.meta.url)), "..", "board-errors.log"), "a");
+        appendFileSync(log, `${new Date().toISOString()} start ${id}\n`);
+        const c = spawn(process.execPath, [fileURLToPath(import.meta.url), "start", id], { stdio: ["ignore", "ignore", log], detached: true, windowsHide: true }); // detached: a start in progress survives quitting the board
+        c.unref();
+        c.on("error", (e) => appendFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "board-errors.log"), `${new Date().toISOString()} ${id}: ${e.message}\n`));
+        closeSync(log); // the child holds its own handle
+        res.writeHead(202).end("accepted"); // after spawn: a failure above must still be able to answer 400
       } catch (e) { res.writeHead(400).end(String(e.message)); }
     });
   });
