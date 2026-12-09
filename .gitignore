@@ -1,10 +1,30 @@
-# CocoIndex Code (ccc)
-/.cocoindex_code/
+# CocoIndex Code (ccc): index and settings are regenerated locally
+.cocoindex_code/
+
+# Dependencies and per-task worktrees
 node_modules/
 .worktrees/
+
+# Bridge runtime state and local config (private, never publish)
 /.ordna/run/
 /projects.json
-/AGENTS.md
 /tasks/*
 !/tasks/.gitkeep
 /board-errors.log
+
+# Local tool settings, editor and OS files
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Logs, backups, local env files, download junk
+*.log
+*.orig
+*.original.md
+.env
+.env.*
+*.tmp
+*.crdownload
+*.stackdump

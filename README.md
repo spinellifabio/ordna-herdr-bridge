@@ -15,7 +15,7 @@ A central, Git-versioned task board for many projects, with a small bridge that 
 
 - **[Ordna](https://ordna.sh/)** keeps the tasks: one Markdown file per task, the Kanban board is derived from them, Git is the history.
 - **Herdr** keeps the sessions: one workspace and one named agent per task, persistent and resumable.
-- **`ordna-herdr`** (this repo, ~400 lines of dependency-free Node) glues them together: pick a task in the Ordna TUI, press `g`, and Claude Code starts working on it in an isolated Git worktree of the right project.
+- **`ordna-herdr`** (this repo, ~460 lines of dependency-free Node) glues them together: pick a task in the Ordna TUI, press `g`, and Claude Code starts working on it in an isolated Git worktree of the right project.
 
 Tasks live in their **own Git repository**, separate from both your code repositories and this bridge, so you can publish the bridge while keeping your task content private. Adding a project is one line of config, no code changes.
 
