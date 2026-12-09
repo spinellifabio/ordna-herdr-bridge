@@ -62,7 +62,7 @@ node bin/ordna-herdr.mjs resume T-001
 node bin/ordna-herdr.mjs stop T-001
 node bin/ordna-herdr.mjs sync                        # reconcile Ordna statuses with Herdr
 node bin/ordna-herdr.mjs report T-001 review --note "..." [--pr URL]
-node bin/ordna-herdr.mjs project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P]
+node bin/ordna-herdr.mjs project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P] [--id-prefix X]
 node bin/ordna-herdr.mjs project list
 node bin/ordna-herdr.mjs gc                          # WSL only: drop orphaned safe.directory entries
 ```
@@ -90,6 +90,7 @@ Plain `ordna ...` commands (list, show, move, assign, commit, web) work on curre
 - Branches: Git Flow naming (`feature/*`, `release/*`, `hotfix/*`); history shows `Merge branch 'hotfix/0.1.5'` into `main`. No `develop` branch, no `gitflow` git config now: confirm before creating branches.
 - Releases: annotated tags `vX.Y.Z` on `main` (`v0.1.2`..`v0.1.5` annotated).
 - Task branches made by bridge: `<branchPrefix><id>-<feature name>` (feature name = title slugified, max 40 chars), e.g. `feature/T-001-add-login-form`; default prefix `ordna/`. Git Flow projects set `baseRef: develop`, `branchPrefix: feature/`.
+- Task ids: project `idPrefix` (uppercase alnum, default `T`) applies in `create` only, via a separate `core.createContext` with `config.idPrefix` overridden; with `storage: file` each prefix has its own counter in the shared task repo (`hybrid` shares one). Rest of the bridge is prefix-agnostic: never assume `T-`.
 - Line endings: keep each file's existing endings; `*.sh` must be LF. Task files (`T-*.md`) must be LF.
 
 ## Agent rules

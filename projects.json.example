@@ -11,7 +11,8 @@
       "instructions": "Text appended to the prompt of every task of this project.",
       "agentArgs": [],
       "trustRepository": false,
-      "profile": "work"
+      "profile": "work",
+      "idPrefix": "APP"
     },
     "myapp-wsl": {
       "name": "Repository inside WSL",

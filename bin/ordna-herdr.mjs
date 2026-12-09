@@ -52,6 +52,7 @@ function project(id) {
   return { name: id, agent: "claude", isolation: "worktree", instructions: "", agentArgs: [], trustRepository: false, ...p, id };
 }
 
+const ID_PREFIX = /^[A-Z][A-Z0-9]*$/; // no "-": ordna-core parses ids as <prefix>-<n>
 const agentName = (id) => `ordna-${id.toLowerCase()}`;
 const agentOf = (name) => herdrTry("agent", "get", name)?.agent ?? null;
 
@@ -358,19 +359,20 @@ function cmdProject(sub, rest) {
   const reg = loadRegistry(); reg.projects ??= {};
   if (sub === "list") {
     for (const [id, p] of Object.entries(reg.projects))
-      console.log(`${id.padEnd(14)} ${isRepo(p.path) ? "ok     " : "MISSING"} ${p.isolation ?? "worktree"} ${p.agent ?? "claude"} ${(p.profile ?? "-").padEnd(8)} ${p.path}`);
+      console.log(`${id.padEnd(14)} ${isRepo(p.path) ? "ok     " : "MISSING"} ${p.isolation ?? "worktree"} ${p.agent ?? "claude"} ${(p.profile ?? "-").padEnd(8)} ${(p.idPrefix ?? ctx.config.idPrefix).padEnd(6)} ${p.path}`);
     return;
   }
-  if (sub !== "add") fail("usage: project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P] | project list");
-  const { values, positionals: [id, path] } = parseArgs({ args: rest, allowPositionals: true, options: { name: { type: "string" }, isolation: { type: "string" }, instructions: { type: "string" }, "base-ref": { type: "string" }, "branch-prefix": { type: "string" }, "trust-worktrees": { type: "boolean" }, profile: { type: "string" } } });
+  if (sub !== "add") fail("usage: project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P] [--id-prefix X] | project list");
+  const { values, positionals: [id, path] } = parseArgs({ args: rest, allowPositionals: true, options: { name: { type: "string" }, isolation: { type: "string" }, instructions: { type: "string" }, "base-ref": { type: "string" }, "branch-prefix": { type: "string" }, "trust-worktrees": { type: "boolean" }, profile: { type: "string" }, "id-prefix": { type: "string" } } });
   if (!id || !path) fail("usage: project add <id> <path>");
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id)) fail("project id: letters, digits, - and _ only");
   const abs = resolve(path).replace(/\\/g, "/");
   if (!isRepo(abs)) fail(`${abs} is not a git repository`);
   if (reg.projects[id]) fail(`project '${id}' is already registered`);
   if (values.isolation && !["worktree", "none"].includes(values.isolation)) fail("isolation: worktree|none");
+  if (values["id-prefix"] && !ID_PREFIX.test(values["id-prefix"])) fail(`--id-prefix must match ${ID_PREFIX} (e.g. SBX)`);
   profileEnv(values.profile); // validates the name
-  reg.projects[id] = { name: values.name ?? id, path: abs, agent: "claude", isolation: values.isolation ?? "worktree", ...(values.instructions && { instructions: values.instructions }), ...(values["base-ref"] && { baseRef: values["base-ref"] }), ...(values["branch-prefix"] && { branchPrefix: values["branch-prefix"] }),...(values["trust-worktrees"] && { trustWorktrees: true }), ...(values.profile && { profile: values.profile }) };
+  reg.projects[id] = { name: values.name ?? id, path: abs, agent: "claude", isolation: values.isolation ?? "worktree", ...(values.instructions && { instructions: values.instructions }), ...(values["base-ref"] && { baseRef: values["base-ref"] }), ...(values["branch-prefix"] && { branchPrefix: values["branch-prefix"] }),...(values["trust-worktrees"] && { trustWorktrees: true }), ...(values.profile && { profile: values.profile }), ...(values["id-prefix"] && { idPrefix: values["id-prefix"] }) };
   writeFileSync(REGISTRY, JSON.stringify(reg, null, 2) + "\n");
   console.log(`registered '${id}' -> ${abs}\nuse it with: ordna-herdr create "title" -P ${id}`);
 }
@@ -391,9 +393,13 @@ async function cmdCreate(rest) {
     project: { type: "string", short: "P" }, priority: { type: "string", short: "p" }, tag: { type: "string", short: "t", multiple: true } } });
   const title = positionals.join(" ").trim() || fail("usage: create <title...> [-P project] [-p high|medium|low] [-t tag...]");
   const proj = values.project ?? projectFromCwd() ?? fail("project not detected from the current directory: use -P <project> (see 'project list')");
-  project(proj); // validates that it is registered
+  const { idPrefix } = project(proj); // validates that it is registered
   if (values.priority && !["high", "medium", "low"].includes(values.priority)) fail("priority: high|medium|low");
-  const t = await core.createTask({ title, tags: [...new Set([proj, ...(values.tag ?? [])])], priority: values.priority ?? null }, ctx);
+  if (idPrefix && !ID_PREFIX.test(idPrefix)) fail(`project '${proj}': idPrefix must match ${ID_PREFIX}`);
+  // Per-project id prefix: a separate context whose config carries the prefix, so ordna-core numbers it on its own (SBX-001, SBX-002...). The shared ctx is left alone.
+  const cc = idPrefix ? core.createContext(TASKS_ROOT) : ctx;
+  if (idPrefix) cc.config.idPrefix = idPrefix;
+  const t = await core.createTask({ title, tags: [...new Set([proj, ...(values.tag ?? [])])], priority: values.priority ?? null }, cc);
   console.log(`${t.id} created (project ${proj}): ${t.filePath}`);
 }
 
@@ -438,7 +444,7 @@ const HELP = `ordna-herdr <command>
   stop <id>                     interrupt the agent (esc)
   sync                          reconcile Ordna statuses with Herdr
   report <id> <review|blocked|in-progress> [--note T] [--pr URL]
-  project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P]
+  project add <id> <path> [--name N] [--isolation worktree|none] [--instructions T] [--base-ref R] [--branch-prefix P] [--trust-worktrees] [--profile P] [--id-prefix X]
   project list
   gc                            remove orphaned WSL worktree entries from git safe.directory`;
 
