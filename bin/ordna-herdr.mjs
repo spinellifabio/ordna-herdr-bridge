@@ -26,7 +26,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const stamp = () => new Date().toISOString().slice(0, 16) + "Z";
 
 function exec(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
+  const r = spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, ...opts }); // windowsHide: no console flash when the parent has no console (board-started detached child)
   if (r.error) fail(`${cmd}: ${r.error.message}`);
   return r;
 }
